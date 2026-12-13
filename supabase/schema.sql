@@ -290,3 +290,183 @@ drop policy if exists "Admins can delete child photos" on storage.objects;
 create policy "Admins can delete child photos"
   on storage.objects for delete to authenticated
   using (bucket_id = 'child-photos' and public.is_admin());
+
+-- ---------------------------------------------------------------------------
+-- Feature 2: calendar (activity categories, schedules, attendance)
+-- ---------------------------------------------------------------------------
+
+create table if not exists public.activity_categories (
+  id uuid primary key default gen_random_uuid(),
+  name text not null unique,
+  color text not null default 'brand' check (
+    color in ('brand', 'emerald', 'blush', 'amber', 'violet', 'sky')
+  ),
+  is_active boolean not null default true,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.activity_schedules (
+  id uuid primary key default gen_random_uuid(),
+  title text not null,
+  category_id uuid not null references public.activity_categories (id) on delete restrict,
+  description text,
+  venue text,
+  start_time time not null,
+  end_time time not null,
+  weekdays text[] not null,
+  starts_on date not null,
+  ends_on date,
+  created_by uuid references public.staff_profiles (id) on delete set null,
+  created_at timestamptz not null default now(),
+  constraint activity_schedules_time_check check (end_time > start_time),
+  constraint activity_schedules_dates_check check (ends_on is null or ends_on >= starts_on),
+  constraint activity_schedules_weekdays_check check (
+    cardinality(weekdays) between 1 and 7
+    and weekdays <@ array['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun']::text[]
+  )
+);
+
+-- Activities cover the calendar. Drop the separate event tables if a previous
+-- run of this script created them.
+drop function if exists public.register_for_event(uuid, uuid);
+drop table if exists public.event_registrations;
+drop table if exists public.events;
+
+create table if not exists public.activity_attendance (
+  id uuid primary key default gen_random_uuid(),
+  schedule_id uuid not null references public.activity_schedules (id) on delete cascade,
+  occurs_on date not null,
+  child_id uuid not null references public.children (id) on delete cascade,
+  status text not null check (status in ('attended', 'absent')),
+  recorded_by uuid references public.staff_profiles (id) on delete set null,
+  created_at timestamptz not null default now(),
+  unique (schedule_id, occurs_on, child_id)
+);
+
+create index if not exists activity_schedules_category_idx
+  on public.activity_schedules (category_id);
+create index if not exists activity_schedules_starts_on_idx
+  on public.activity_schedules (starts_on);
+create index if not exists activity_attendance_schedule_idx
+  on public.activity_attendance (schedule_id, occurs_on);
+create index if not exists activity_attendance_child_idx
+  on public.activity_attendance (child_id);
+
+create or replace function public.activity_attendance_matches_schedule()
+returns trigger
+language plpgsql
+set search_path = public
+as $$
+declare
+  v_weekdays text[];
+  v_starts date;
+  v_ends date;
+  v_dow text;
+  v_child_status text;
+begin
+  select weekdays, starts_on, ends_on
+    into v_weekdays, v_starts, v_ends
+  from public.activity_schedules
+  where id = new.schedule_id;
+
+  if not found then
+    raise exception 'Activity schedule not found';
+  end if;
+
+  if new.occurs_on < v_starts or (v_ends is not null and new.occurs_on > v_ends) then
+    raise exception 'That date is outside this activity schedule';
+  end if;
+
+  v_dow := case extract(dow from new.occurs_on)
+    when 0 then 'sun'
+    when 1 then 'mon'
+    when 2 then 'tue'
+    when 3 then 'wed'
+    when 4 then 'thu'
+    when 5 then 'fri'
+    else 'sat'
+  end;
+
+  if not (v_dow = any (v_weekdays)) then
+    raise exception 'This activity does not run on that weekday';
+  end if;
+
+  if tg_op = 'INSERT' then
+    select status into v_child_status
+    from public.children
+    where id = new.child_id;
+
+    if v_child_status is distinct from 'active' then
+      raise exception 'Only active children can be marked';
+    end if;
+  end if;
+
+  return new;
+end;
+$$;
+
+drop trigger if exists activity_attendance_schedule_check on public.activity_attendance;
+create trigger activity_attendance_schedule_check
+  before insert or update on public.activity_attendance
+  for each row execute function public.activity_attendance_matches_schedule();
+
+alter table public.activity_categories enable row level security;
+alter table public.activity_schedules enable row level security;
+alter table public.activity_attendance enable row level security;
+
+drop policy if exists "Staff can read activity categories" on public.activity_categories;
+create policy "Staff can read activity categories"
+  on public.activity_categories for select to authenticated
+  using (public.is_staff());
+drop policy if exists "Staff can add activity categories" on public.activity_categories;
+create policy "Staff can add activity categories"
+  on public.activity_categories for insert to authenticated
+  with check (public.is_staff());
+drop policy if exists "Staff can update activity categories" on public.activity_categories;
+create policy "Staff can update activity categories"
+  on public.activity_categories for update to authenticated
+  using (public.is_staff())
+  with check (public.is_staff());
+drop policy if exists "Admins can delete activity categories" on public.activity_categories;
+create policy "Admins can delete activity categories"
+  on public.activity_categories for delete to authenticated
+  using (public.is_admin());
+
+drop policy if exists "Staff can read activity schedules" on public.activity_schedules;
+create policy "Staff can read activity schedules"
+  on public.activity_schedules for select to authenticated
+  using (public.is_staff());
+drop policy if exists "Staff can add activity schedules" on public.activity_schedules;
+create policy "Staff can add activity schedules"
+  on public.activity_schedules for insert to authenticated
+  with check (public.is_staff());
+drop policy if exists "Staff can update activity schedules" on public.activity_schedules;
+create policy "Staff can update activity schedules"
+  on public.activity_schedules for update to authenticated
+  using (public.is_staff())
+  with check (public.is_staff());
+drop policy if exists "Admins can delete activity schedules" on public.activity_schedules;
+create policy "Admins can delete activity schedules"
+  on public.activity_schedules for delete to authenticated
+  using (public.is_admin());
+
+drop policy if exists "Staff can read activity attendance" on public.activity_attendance;
+create policy "Staff can read activity attendance"
+  on public.activity_attendance for select to authenticated
+  using (public.is_staff());
+drop policy if exists "Staff can add activity attendance" on public.activity_attendance;
+create policy "Staff can add activity attendance"
+  on public.activity_attendance for insert to authenticated
+  with check (public.is_staff());
+drop policy if exists "Staff can update activity attendance" on public.activity_attendance;
+create policy "Staff can update activity attendance"
+  on public.activity_attendance for update to authenticated
+  using (public.is_staff())
+  with check (public.is_staff());
+drop policy if exists "Admins can delete activity attendance" on public.activity_attendance;
+create policy "Admins can delete activity attendance"
+  on public.activity_attendance for delete to authenticated
+  using (public.is_admin());
+
+-- New tables are created after the earlier grant, so grant again.
+grant select, insert, update, delete on all tables in schema public to authenticated;

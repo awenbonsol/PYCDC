@@ -39,8 +39,8 @@ const ITEMS: NavItem[] = [
     href: "/calendar",
     label: "Calendar",
     icon: CalendarDays,
-    available: false,
-    hint: "Feature 2",
+    available: true,
+    hint: "Activities",
   },
   {
     href: "/dashboard",
