@@ -100,3 +100,78 @@ export type ChildDetail = ChildListItem & {
   health: ChildHealth | null;
   createdAt: string;
 };
+
+export const WEEKDAYS = [
+  { value: "mon", label: "Mon" },
+  { value: "tue", label: "Tue" },
+  { value: "wed", label: "Wed" },
+  { value: "thu", label: "Thu" },
+  { value: "fri", label: "Fri" },
+  { value: "sat", label: "Sat" },
+  { value: "sun", label: "Sun" },
+] as const;
+
+export type Weekday = (typeof WEEKDAYS)[number]["value"];
+
+export const CATEGORY_COLORS = [
+  { value: "brand", label: "Blue" },
+  { value: "emerald", label: "Green" },
+  { value: "blush", label: "Pink" },
+  { value: "amber", label: "Amber" },
+  { value: "violet", label: "Violet" },
+  { value: "sky", label: "Sky" },
+] as const;
+
+export type CategoryColor = (typeof CATEGORY_COLORS)[number]["value"];
+
+export type ActivityCategory = {
+  id: string;
+  name: string;
+  color: CategoryColor;
+  isActive: boolean;
+};
+
+export type ActivitySchedule = {
+  id: string;
+  title: string;
+  categoryId: string;
+  categoryName: string;
+  categoryColor: CategoryColor;
+  description: string | null;
+  venue: string | null;
+  startTime: string;
+  endTime: string;
+  weekdays: Weekday[];
+  startsOn: string;
+  endsOn: string | null;
+};
+
+export type CalendarOccurrence = {
+  id: string;
+  date: string;
+  title: string;
+  venue: string | null;
+  sortKey: string;
+  timeLabel: string;
+  categoryId: string;
+  categoryName: string;
+  categoryColor: CategoryColor;
+};
+
+export type ActivityAttendanceRecord = {
+  id: string;
+  scheduleId: string;
+  occursOn: string;
+  childId: string;
+  childCode: string;
+  childName: string;
+  status: "attended" | "absent";
+};
+
+export type ChildCalendarHistoryItem = {
+  id: string;
+  title: string;
+  date: string;
+  status: string;
+  href: string;
+};

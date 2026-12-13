@@ -21,7 +21,7 @@ export const metadata: Metadata = {
     template: "%s · PYCDC",
   },
   description:
-    "Staff portal for Pulong Yantok Child Development Center — child profiles, events, and program insights.",
+    "Staff portal for Pulong Yantok Child Development Center — child profiles, activities, and program insights.",
   icons: { icon: "/logo.jpeg" },
 };
 

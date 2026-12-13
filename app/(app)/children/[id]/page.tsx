@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 
 import { ChildAvatar } from "@/components/children/child-avatar";
+import { listChildCalendarHistory } from "@/lib/data/calendar";
 import { getChild } from "@/lib/data/children";
 import { getProgramTrack } from "@/lib/data/programs";
 import {
@@ -44,7 +45,10 @@ export default async function ChildProfilePage({
 
   if (!child) notFound();
 
-  const programTrack = await getProgramTrack(child.program);
+  const [programTrack, history] = await Promise.all([
+    getProgramTrack(child.program),
+    listChildCalendarHistory(child.id),
+  ]);
   const programTitle = programTrack?.name ?? child.program;
 
   const age = getAge(child.birthdate);
@@ -242,12 +246,36 @@ export default async function ChildProfilePage({
           </section>
 
           <section className="card p-5">
+            <SectionTitle icon={CalendarDays} title="Activity attendance" />
+            {history.length === 0 ? (
+              <p className="mt-3 text-xs leading-relaxed text-slate-500">
+                No attendance yet. It shows up here after staff mark this child
+                for an activity.
+              </p>
+            ) : (
+              <ul className="mt-3 space-y-2">
+                {history.map((item) => (
+                  <li key={`${item.id}-${item.date}`}>
+                    <Link
+                      href={item.href}
+                      className="block rounded-xl bg-slate-50 px-3 py-2.5 ring-1 ring-slate-200/70 transition hover:bg-brand-50 hover:ring-brand-100"
+                    >
+                      <span className="block text-xs font-semibold text-ink">
+                        {item.title}
+                      </span>
+                      <span className="mt-0.5 block text-[11px] text-slate-500">
+                        {formatDate(item.date)} · {item.status}
+                      </span>
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+
+          <section className="card p-5">
             <SectionTitle icon={Sparkles} title="Next up" />
             <ul className="mt-3 space-y-3">
-              <NextItem
-                title="Feeding & event history"
-                body="Attendance from feeding programs and activities will appear here with Feature 2."
-              />
               <NextItem
                 title="Growth measurements"
                 body="Height and weight trends will roll into the program dashboard with Feature 3."
