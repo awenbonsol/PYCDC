@@ -19,9 +19,23 @@ const initialState: LoginState = {};
 type Mode = "signin" | "signup";
 type Role = "staff" | "admin";
 
+const ALLOWED_MODES: readonly Mode[] = ["signin", "signup"];
+const ALLOWED_ROLES: readonly Role[] = ["staff", "admin"];
+
+function sanitizeMode(value: string): Mode {
+  return ALLOWED_MODES.includes(value as Mode) ? (value as Mode) : "signin";
+}
+
+function sanitizeRole(value: string): Role {
+  return ALLOWED_ROLES.includes(value as Role) ? (value as Role) : "staff";
+}
+
 export function LoginForm({ enabled = true }: { enabled?: boolean }) {
   const [mode, setMode] = useState<Mode>("signin");
   const [role, setRole] = useState<Role>("staff");
+
+  const safeMode = sanitizeMode(mode);
+  const safeRole = sanitizeRole(role);
 
   return (
     <div>
@@ -31,13 +45,13 @@ export function LoginForm({ enabled = true }: { enabled?: boolean }) {
         className="grid grid-cols-2 gap-1 rounded-xl bg-slate-100 p-1"
       >
         <TabButton
-          active={mode === "signin"}
+          active={safeMode === "signin"}
           onClick={() => setMode("signin")}
         >
           Sign in
         </TabButton>
         <TabButton
-          active={mode === "signup"}
+          active={safeMode === "signup"}
           onClick={() => setMode("signup")}
         >
           Create account
@@ -46,7 +60,7 @@ export function LoginForm({ enabled = true }: { enabled?: boolean }) {
 
       <div className="mt-4">
         <p className="label">
-          {mode === "signin" ? "Sign in as" : "Create account as"}
+          {safeMode === "signin" ? "Sign in as" : "Create account as"}
         </p>
         <div
           role="group"
@@ -54,14 +68,14 @@ export function LoginForm({ enabled = true }: { enabled?: boolean }) {
           className="grid grid-cols-2 gap-2"
         >
           <RoleButton
-            active={role === "staff"}
+            active={safeRole === "staff"}
             onClick={() => setRole("staff")}
             icon={User}
             label="Staff"
             hint="Profiles"
           />
           <RoleButton
-            active={role === "admin"}
+            active={safeRole === "admin"}
             onClick={() => setRole("admin")}
             icon={ShieldCheck}
             label="Admin"
@@ -71,9 +85,9 @@ export function LoginForm({ enabled = true }: { enabled?: boolean }) {
       </div>
 
       <AuthFields
-        key={mode}
-        mode={mode}
-        role={role}
+        key={`${safeMode}-${safeRole}`}
+        mode={safeMode}
+        role={safeRole}
         enabled={enabled}
       />
     </div>
@@ -172,8 +186,20 @@ function AuthFields({
 
   return (
     <form action={formAction} className="mt-4 space-y-4">
-      <input type="hidden" name="mode" value={mode} />
-      <input type="hidden" name="role" value={role} />
+      <input
+        type="hidden"
+        name="mode"
+        value={mode}
+        readOnly
+        aria-label="Authentication mode"
+      />
+      <input
+        type="hidden"
+        name="role"
+        value={role}
+        readOnly
+        aria-label="Selected account role"
+      />
 
       {isSignup && (
         <div>
@@ -186,6 +212,7 @@ function AuthFields({
             type="text"
             autoComplete="name"
             required
+            minLength={2}
             disabled={!enabled}
             placeholder="Juan Dela Cruz"
             className="input"
@@ -219,7 +246,7 @@ function AuthFields({
           type="password"
           autoComplete={isSignup ? "new-password" : "current-password"}
           required
-          minLength={isSignup ? 8 : undefined}
+          minLength={8}
           disabled={!enabled}
           placeholder={isSignup ? "At least 8 characters" : "••••••••"}
           className="input"
@@ -267,9 +294,10 @@ function AuthFields({
 
       {isSignup && (
         <p className="text-[11px] leading-relaxed text-slate-400">
-          Anyone who can reach this page can create {role === "admin" ? "an admin" : "a staff"}{" "}
-          account. Disable public sign-ups in Supabase (or remove this tab)
-          before exposing the portal outside the center.
+          Anyone who can reach this page can create{" "}
+          {role === "admin" ? "an admin" : "a staff"} account. Disable public
+          sign-ups in Supabase (or remove this tab) before exposing the portal
+          outside the center.
         </p>
       )}
     </form>
