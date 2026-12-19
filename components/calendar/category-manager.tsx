@@ -1,6 +1,12 @@
 "use client";
 
-import { useActionState, useEffect, useRef, useState } from "react";
+import {
+  startTransition,
+  useActionState,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { Loader2, Pencil, Plus, Tags, Trash2, X } from "lucide-react";
 
 import {
@@ -9,7 +15,7 @@ import {
   updateCategoryAction,
   type CalendarActionState,
 } from "@/lib/actions/calendar";
-import type { ActivityCategory } from "@/lib/types";
+import type { ActivityCategory, CategoryColor } from "@/lib/types";
 import { CATEGORY_COLORS } from "@/lib/types";
 import { categoryDot } from "@/lib/calendar/range";
 import { cn } from "@/lib/utils";
@@ -25,15 +31,19 @@ export function CategoryManager({
   canDelete: boolean;
   defaultOpen?: boolean;
 }) {
-  const [state, formAction, pending] = useActionState(
+  const [state, dispatch, pending] = useActionState(
     createCategoryAction,
     initialState,
   );
-  const formRef = useRef<HTMLFormElement>(null);
+  const [name, setName] = useState("");
+  const [color, setColor] = useState<CategoryColor>("brand");
   const dialogRef = useRef<HTMLDialogElement>(null);
 
   useEffect(() => {
-    if (state.ok) formRef.current?.reset();
+    if (state.ok) {
+      setName("");
+      setColor("brand");
+    }
   }, [state]);
 
   useEffect(() => {
@@ -85,7 +95,13 @@ export function CategoryManager({
           </button>
         </div>
         <div className="max-h-[min(36rem,calc(100dvh-8rem))] overflow-y-auto">
-      <form ref={formRef} action={formAction} className="grid gap-3 border-b border-slate-100 p-5 sm:grid-cols-[1fr_auto_auto] sm:items-end">
+      <form
+        className="grid gap-3 border-b border-slate-100 p-5 sm:grid-cols-[1fr_auto_auto] sm:items-end"
+        onSubmit={(event) => {
+          event.preventDefault();
+          startTransition(() => dispatch(new FormData(event.currentTarget)));
+        }}
+      >
         <div>
           <label htmlFor="category-name" className="label">
             Name
@@ -98,16 +114,24 @@ export function CategoryManager({
             maxLength={40}
             className="input"
             placeholder="Feeding"
+            value={name}
+            onChange={(event) => setName(event.target.value)}
           />
         </div>
         <div>
           <label htmlFor="category-color" className="label">
             Color
           </label>
-          <select id="category-color" name="color" defaultValue="brand" className="input">
-            {CATEGORY_COLORS.map((color) => (
-              <option key={color.value} value={color.value}>
-                {color.label}
+          <select
+            id="category-color"
+            name="color"
+            className="input"
+            value={color}
+            onChange={(event) => setColor(event.target.value as CategoryColor)}
+          >
+            {CATEGORY_COLORS.map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
               </option>
             ))}
           </select>
@@ -151,7 +175,10 @@ function CategoryRow({
   canDelete: boolean;
 }) {
   const [editing, setEditing] = useState(false);
-  const [updateState, updateAction, updating] = useActionState(
+  const [name, setName] = useState(category.name);
+  const [color, setColor] = useState<CategoryColor>(category.color);
+  const [isActive, setIsActive] = useState(category.isActive);
+  const [updateState, updateDispatch, updating] = useActionState(
     updateCategoryAction,
     initialState,
   );
@@ -164,12 +191,27 @@ function CategoryRow({
     if (updateState.ok) setEditing(false);
   }, [updateState.ok]);
 
+  function startEditing() {
+    setName(category.name);
+    setColor(category.color);
+    setIsActive(category.isActive);
+    setEditing(true);
+  }
+
   const error = updateState.error ?? deleteState.error;
 
   if (editing) {
     return (
       <li className="px-5 py-4">
-        <form action={updateAction} className="grid gap-3 sm:grid-cols-[1fr_auto_auto] sm:items-end">
+        <form
+          className="grid gap-3 sm:grid-cols-[1fr_auto_auto] sm:items-end"
+          onSubmit={(event) => {
+            event.preventDefault();
+            startTransition(() =>
+              updateDispatch(new FormData(event.currentTarget)),
+            );
+          }}
+        >
           <input type="hidden" name="id" value={category.id} />
           <div>
             <label className="label" htmlFor={`name-${category.id}`}>
@@ -181,7 +223,8 @@ function CategoryRow({
               required
               minLength={2}
               maxLength={40}
-              defaultValue={category.name}
+              value={name}
+              onChange={(event) => setName(event.target.value)}
               className="input"
             />
           </div>
@@ -192,12 +235,13 @@ function CategoryRow({
             <select
               id={`color-${category.id}`}
               name="color"
-              defaultValue={category.color}
+              value={color}
+              onChange={(event) => setColor(event.target.value as CategoryColor)}
               className="input"
             >
-              {CATEGORY_COLORS.map((color) => (
-                <option key={color.value} value={color.value}>
-                  {color.label}
+              {CATEGORY_COLORS.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
                 </option>
               ))}
             </select>
@@ -206,7 +250,8 @@ function CategoryRow({
             <input
               type="checkbox"
               name="is_active"
-              defaultChecked={category.isActive}
+              checked={isActive}
+              onChange={(event) => setIsActive(event.target.checked)}
               className="accent-brand-600"
             />
             Active
@@ -239,7 +284,7 @@ function CategoryRow({
       <div className="flex shrink-0 items-center gap-1">
         <button
           type="button"
-          onClick={() => setEditing(true)}
+          onClick={startEditing}
           className="btn-ghost px-2 py-1.5 text-xs"
         >
           <Pencil className="size-3.5" />

@@ -4,6 +4,7 @@ import type {
   ChildDetail,
   ChildListItem,
   ChildStatus,
+  Role,
   Sex,
 } from "@/lib/types";
 
@@ -314,4 +315,216 @@ export async function createChild(
   }
 
   return id;
+}
+
+type DbChildHealth = {
+  blood_type: string | null;
+  allergies: string | null;
+  notes: string | null;
+};
+
+export async function updateChild(
+  id: string,
+  values: ChildFormValues,
+  staff: { id: string; role: Role },
+): Promise<void> {
+  const supabase = await createClient();
+  const { data: existing, error: existingError } = await supabase
+    .from("children")
+    .select(
+      "id, family_id, status, child_health(blood_type, allergies, notes)",
+    )
+    .eq("id", id)
+    .maybeSingle();
+
+  if (existingError) {
+    throw new Error(`Could not load the child profile: ${existingError.message}`);
+  }
+  if (!existing) {
+    throw new Error("That child profile no longer exists.");
+  }
+
+  const row = existing as unknown as {
+    id: string;
+    family_id: string | null;
+    status: ChildStatus;
+    child_health: DbChildHealth | DbChildHealth[] | null;
+  };
+  const existingHealth = firstRelation(row.child_health);
+
+  const healthValues = {
+    blood_type: nullable(values.blood_type),
+    allergies: nullable(values.allergies),
+    notes: nullable(values.health_notes),
+  };
+  const hasHealthValues = Boolean(
+    healthValues.blood_type || healthValues.allergies || healthValues.notes,
+  );
+
+  if (existingHealth && staff.role !== "admin") {
+    const unchanged =
+      (existingHealth.blood_type ?? "") === (healthValues.blood_type ?? "") &&
+      (existingHealth.allergies ?? "") === (healthValues.allergies ?? "") &&
+      (existingHealth.notes ?? "") === (healthValues.notes ?? "");
+    if (!unchanged) {
+      throw new Error("Only admins can edit an existing health record.");
+    }
+  }
+
+  const family = {
+    guardian_name: values.guardian_name,
+    relationship: values.relationship || "Guardian",
+    contact: nullable(values.contact),
+    barangay: nullable(values.barangay),
+    household_size: values.household_size ?? null,
+    income_bracket: nullable(values.income_bracket),
+  };
+
+  let familyId = row.family_id;
+  if (familyId) {
+    const { data: updatedFamily, error: familyError } = await supabase
+      .from("families")
+      .update(family)
+      .eq("id", familyId)
+      .select("id");
+    if (familyError) {
+      throw new Error(`Could not update the family record: ${familyError.message}`);
+    }
+    if (!updatedFamily || updatedFamily.length === 0) familyId = null;
+  }
+  if (!familyId) {
+    const { data: createdFamily, error: familyError } = await supabase
+      .from("families")
+      .insert(family)
+      .select("id")
+      .single();
+    if (familyError || !createdFamily) {
+      throw new Error(
+        `Could not save the family record: ${familyError?.message ?? "unknown error"}`,
+      );
+    }
+    familyId = createdFamily.id as string;
+  }
+
+  const { error: childError } = await supabase
+    .from("children")
+    .update({
+      first_name: values.first_name,
+      last_name: values.last_name,
+      birthdate: values.birthdate,
+      sex: values.sex,
+      program: values.program,
+      status: values.status,
+      enrolled_at: values.enrolled_at,
+      school: nullable(values.school),
+      grade_level: nullable(values.grade_level),
+      family_id: familyId,
+    })
+    .eq("id", id);
+
+  if (childError) {
+    throw new Error(`Could not update the child profile: ${childError.message}`);
+  }
+
+  if (row.status !== values.status) {
+    const { error: historyError } = await supabase
+      .from("status_history")
+      .insert({
+        child_id: id,
+        from_status: row.status,
+        to_status: values.status,
+        changed_by: staff.id,
+      });
+    if (historyError) {
+      throw new Error(
+        `Could not record the status change: ${historyError.message}`,
+      );
+    }
+  }
+
+  if (existingHealth) {
+    if (staff.role === "admin") {
+      if (!hasHealthValues) {
+        const { error: deleteHealthError } = await supabase
+          .from("child_health")
+          .delete()
+          .eq("child_id", id);
+        if (deleteHealthError) {
+          throw new Error(
+            `Could not clear the health record: ${deleteHealthError.message}`,
+          );
+        }
+      } else {
+        const { error: healthError } = await supabase
+          .from("child_health")
+          .update({
+            ...healthValues,
+            updated_at: new Date().toISOString(),
+          })
+          .eq("child_id", id);
+        if (healthError) {
+          throw new Error(
+            `Could not update the health record: ${healthError.message}`,
+          );
+        }
+      }
+    }
+  } else if (hasHealthValues) {
+    const { error: healthError } = await supabase
+      .from("child_health")
+      .insert({
+        child_id: id,
+        ...healthValues,
+      });
+    if (healthError) {
+      throw new Error(`Could not save the health record: ${healthError.message}`);
+    }
+  }
+}
+
+export async function deleteChild(id: string): Promise<void> {
+  const supabase = await createClient();
+  const { data: existing, error: existingError } = await supabase
+    .from("children")
+    .select("id, family_id, photo_path")
+    .eq("id", id)
+    .maybeSingle();
+
+  if (existingError) {
+    throw new Error(`Could not load the child profile: ${existingError.message}`);
+  }
+  if (!existing) {
+    throw new Error("That child profile no longer exists.");
+  }
+
+  const { error: deleteError } = await supabase
+    .from("children")
+    .delete()
+    .eq("id", id);
+  if (deleteError) {
+    throw new Error(`Could not delete the child profile: ${deleteError.message}`);
+  }
+
+  if (existing.photo_path) {
+    await supabase.storage.from("child-photos").remove([existing.photo_path]);
+  }
+
+  if (existing.family_id) {
+    const { count, error: countError } = await supabase
+      .from("children")
+      .select("id", { count: "exact", head: true })
+      .eq("family_id", existing.family_id);
+
+    if (!countError && (count ?? 0) === 0) {
+      const { error: familyError } = await supabase
+        .from("families")
+        .delete()
+        .eq("id", existing.family_id);
+      if (familyError) {
+        throw new Error(
+          `The child was deleted, but the family record could not be removed: ${familyError.message}`,
+        );
+      }
+    }
+  }
 }

@@ -6,7 +6,21 @@ import { isSupabaseConfigured } from "@/lib/config";
 
 export const metadata: Metadata = { title: "Sign in" };
 
-export default function LoginPage() {
+function single(value: string | string[] | undefined) {
+  return Array.isArray(value) ? value[0] : value;
+}
+
+export default async function LoginPage({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
+  const params = await searchParams;
+  const initialNotice =
+    single(params.reset) === "1"
+      ? "Your password has been updated. Sign in with your new password."
+      : undefined;
+
   return (
     <div className="grid min-h-dvh lg:grid-cols-[1.05fr_1fr]">
       <section className="relative hidden overflow-hidden bg-brand-800 p-10 text-white lg:flex lg:flex-col">
@@ -102,7 +116,10 @@ export default function LoginPage() {
                 rebuild the app.
               </p>
             )}
-            <LoginForm enabled={isSupabaseConfigured} />
+            <LoginForm
+              enabled={isSupabaseConfigured}
+              initialNotice={initialNotice}
+            />
           </div>
 
           <p className="mt-6 text-center text-xs leading-relaxed text-slate-400">

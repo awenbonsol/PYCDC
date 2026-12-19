@@ -1,28 +1,44 @@
 "use client";
 
-import { useActionState, useEffect, useRef } from "react";
+import { startTransition, useActionState, useEffect, useState } from "react";
 import { Layers3, Loader2, Plus } from "lucide-react";
 
 import {
   createProgramTrackAction,
   type ProgramActionState,
 } from "@/lib/actions/programs";
+import type { ProgramTrack } from "@/lib/types";
 
 const initialState: ProgramActionState = {};
 
-export function ProgramCreateForm() {
-  const [state, formAction, pending] = useActionState(
+export function ProgramCreateForm({ tracks }: { tracks: ProgramTrack[] }) {
+  const [state, dispatch, pending] = useActionState(
     createProgramTrackAction,
     initialState,
   );
-  const formRef = useRef<HTMLFormElement>(null);
+  const [name, setName] = useState("");
+  const [description, setDescription] = useState("");
 
   useEffect(() => {
-    if (state.ok) formRef.current?.reset();
-  }, [state]);
+    if (state.createdCode) {
+      setName("");
+      setDescription("");
+    }
+  }, [state.createdCode]);
+
+  const createdTrack = state.createdCode
+    ? tracks.find((track) => track.code === state.createdCode)
+    : null;
+  const showSuccess = Boolean(createdTrack?.isActive);
 
   return (
-    <form ref={formRef} action={formAction} className="card mt-5 p-5">
+    <form
+      className="card mt-5 p-5"
+      onSubmit={(event) => {
+        event.preventDefault();
+        startTransition(() => dispatch(new FormData(event.currentTarget)));
+      }}
+    >
       <div className="flex items-center gap-2">
         <span className="flex size-8 items-center justify-center rounded-lg bg-brand-50 text-brand-600 ring-1 ring-brand-100">
           <Layers3 className="size-4" />
@@ -47,6 +63,8 @@ export function ProgramCreateForm() {
             minLength={2}
             maxLength={60}
             className="input"
+            value={name}
+            onChange={(event) => setName(event.target.value)}
           />
         </div>
         <div>
@@ -59,6 +77,8 @@ export function ProgramCreateForm() {
             maxLength={280}
             placeholder="Weekly sessions at the PYCDC center"
             className="input"
+            value={description}
+            onChange={(event) => setDescription(event.target.value)}
           />
         </div>
         <button
@@ -83,7 +103,7 @@ export function ProgramCreateForm() {
           {state.error}
         </p>
       )}
-      {state.ok && (
+      {showSuccess && (
         <p
           role="status"
           className="mt-3 rounded-xl bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-800 ring-1 ring-emerald-100"

@@ -47,8 +47,8 @@ npm install
 
 The script is idempotent (safe to re-run). It creates:
 
-- the tables: `staff_profiles`, `program_tracks`, `families`, `children`, `child_health`, `measurements`, `status_history`, `activity_categories`, `activity_schedules`, `activity_attendance`
-- the `is_staff()` / `is_admin()` helpers and all RLS policies
+- the tables: `staff_profiles`, `program_tracks`, `families`, `children`, `child_health`, `measurements`, `status_history`, `activity_categories`, `activity_schedules`, `activity_attendance`, `registration_invites`
+- the `is_staff()` / `is_admin()` helpers, the invite-based `registration_invite_status()` / `complete_registration()` RPCs, and all RLS policies
 - the private `child-photos` storage bucket and its policies
 
 It **inserts no rows** — the app starts empty.
@@ -69,10 +69,18 @@ create extension if not exists "pgcrypto";
 create table if not exists public.staff_profiles (
   id uuid primary key references auth.users (id) on delete cascade,
   full_name text not null,
+  email text,
   role text not null default 'staff' check (role in ('admin', 'staff')),
   is_active boolean not null default true,
   created_at timestamptz not null default now()
 );
+
+-- Older installs predate the email column; add it and backfill from auth.users.
+alter table public.staff_profiles add column if not exists email text;
+update public.staff_profiles p
+set email = u.email
+from auth.users u
+where u.id = p.id and p.email is null;
 
 create table if not exists public.program_tracks (
   code text primary key,
@@ -214,14 +222,11 @@ create policy "Admins manage staff profiles"
   using (public.is_admin())
   with check (public.is_admin());
 
--- Self-service accounts from /login. A signed-in user may create their own
--- profile row exactly once. The row's role is chosen in the login form, so
--- this policy lets that user become an admin. Keep Supabase sign-ups disabled
--- (or remove the "Create account" tab) if you don't want that.
+-- Registration is invite-only. Staff profiles are created by the
+-- complete_registration() RPC below after a valid admin-issued invite is
+-- confirmed, or directly by an admin. Remove the old self-service policy so
+-- signed-in users can no longer create their own profile (or choose a role).
 drop policy if exists "Users can create their own staff profile" on public.staff_profiles;
-create policy "Users can create their own staff profile"
-  on public.staff_profiles for insert to authenticated
-  with check (id = auth.uid());
 
 drop policy if exists "Staff can read program tracks" on public.program_tracks;
 create policy "Staff can read program tracks"
@@ -527,6 +532,150 @@ create policy "Admins can delete activity attendance"
   on public.activity_attendance for delete to authenticated
   using (public.is_admin());
 
+-- ---------------------------------------------------------------------------
+-- Feature 3: invite-only staff registration
+-- ---------------------------------------------------------------------------
+
+create table if not exists public.registration_invites (
+  id uuid primary key default gen_random_uuid(),
+  token text not null unique default encode(gen_random_bytes(24), 'hex'),
+  role text not null default 'staff' check (role in ('admin', 'staff')),
+  note text,
+  created_by uuid references public.staff_profiles (id) on delete set null,
+  expires_at timestamptz not null,
+  used_at timestamptz,
+  used_by uuid references auth.users (id) on delete set null,
+  revoked_at timestamptz,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists registration_invites_expires_at_idx
+  on public.registration_invites (expires_at);
+create index if not exists registration_invites_created_at_idx
+  on public.registration_invites (created_at desc);
+
+alter table public.registration_invites enable row level security;
+
+drop policy if exists "Admins manage registration invites" on public.registration_invites;
+create policy "Admins manage registration invites"
+  on public.registration_invites for all to authenticated
+  using (public.is_admin())
+  with check (public.is_admin());
+
+-- Public, token-scoped status check used by /register before showing the form.
+-- It only reveals whether a single token is valid, never other invites.
+create or replace function public.registration_invite_status(p_token text)
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = public
+as $$
+declare
+  v_invite public.registration_invites%rowtype;
+  v_reason text;
+begin
+  if p_token is null or btrim(p_token) = '' then
+    return jsonb_build_object('valid', false, 'reason', 'not_found');
+  end if;
+
+  select * into v_invite
+  from public.registration_invites
+  where token = p_token;
+
+  if not found then
+    return jsonb_build_object('valid', false, 'reason', 'not_found');
+  end if;
+
+  if v_invite.revoked_at is not null then
+    v_reason := 'revoked';
+  elsif v_invite.used_at is not null then
+    v_reason := 'used';
+  elsif v_invite.expires_at <= now() then
+    v_reason := 'expired';
+  else
+    v_reason := null;
+  end if;
+
+  return jsonb_build_object(
+    'valid', v_reason is null,
+    'reason', v_reason,
+    'role', v_invite.role,
+    'expires_at', v_invite.expires_at
+  );
+end;
+$$;
+
+revoke all on function public.registration_invite_status(text) from public;
+grant execute on function public.registration_invite_status(text) to anon, authenticated;
+
+-- Called after the invited staff member confirms their email OTP. The role and
+-- expiry come from the invite row, never from client-supplied metadata. Locks
+-- the invite row so two concurrent sign-ups cannot redeem the same link.
+create or replace function public.complete_registration(
+  p_token text,
+  p_full_name text
+)
+returns text
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_invite public.registration_invites%rowtype;
+  v_uid uuid := auth.uid();
+  v_email text;
+  v_name text := btrim(regexp_replace(coalesce(p_full_name, ''), '\s+', ' ', 'g'));
+begin
+  if v_uid is null then
+    raise exception 'Confirm your email address before completing registration.';
+  end if;
+
+  if char_length(v_name) < 2 then
+    raise exception 'Enter your full name.';
+  end if;
+
+  select * into v_invite
+  from public.registration_invites
+  where token = p_token
+  for update;
+
+  if not found then
+    raise exception 'This registration link is invalid.';
+  end if;
+
+  if v_invite.revoked_at is not null then
+    raise exception 'This registration link has been revoked.';
+  end if;
+
+  if v_invite.used_at is not null then
+    raise exception 'This registration link has already been used.';
+  end if;
+
+  if v_invite.expires_at <= now() then
+    raise exception 'This registration link has expired. Ask an admin for a new one.';
+  end if;
+
+  if exists (select 1 from public.staff_profiles where id = v_uid) then
+    raise exception 'This account already has a staff profile.';
+  end if;
+
+  select email into v_email from auth.users where id = v_uid;
+
+  insert into public.staff_profiles (id, full_name, email, role, is_active)
+  values (v_uid, v_name, v_email, v_invite.role, true);
+
+  update public.registration_invites
+  set used_at = now(), used_by = v_uid
+  where id = v_invite.id;
+
+  return v_invite.role;
+end;
+$$;
+
+revoke all on function public.complete_registration(text, text) from public, anon;
+grant execute on function public.complete_registration(text, text) to authenticated;
+
 -- New tables are created after the earlier grant, so grant again.
 grant select, insert, update, delete on all tables in schema public to authenticated;
 ```
@@ -546,42 +695,62 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY=your-anon-public-key
 - `.env.example` is included as a template.
 - `NEXT_PUBLIC_*` values are read at **build/dev start**. Restart the server (and rebuild for production) after changing them.
 
-### 5. Create your first admin account
+### 5. Configure auth email templates (email verification codes)
 
-Pick one option.
+Registration confirmation and password resets use numeric codes sent by Supabase. The app accepts codes from **6 to 10 digits**, matching Supabase’s configurable **OTP Length** setting (for example, 8-digit codes work too). The ready-made templates are in:
 
-**Option A — from the app (easiest)**
+- [`supabase/email-templates/confirm-signup.html`](supabase/email-templates/confirm-signup.html)
+- [`supabase/email-templates/reset-password.html`](supabase/email-templates/reset-password.html)
 
-1. Start the dev server (step 6).
-2. Open <http://localhost:3000/login>.
-3. Choose **Create account**, select **Admin**, and enter a full name, email, and password (8+ characters).
+In the Supabase dashboard:
 
-For this to work, new sign-ups must be enabled under **Authentication → Sign In / Providers → Allow new users to sign up**.
+1. Open **Authentication → Sign In / Providers → Email** and make sure **Confirm email** and **Allow new users to sign up** are both enabled.
+2. Open **Authentication → Emails** (or **Email Templates**):
+   - **Confirm sign up** — subject e.g. `Confirm your PYCDC account`; paste the contents of `confirm-signup.html`.
+   - **Reset password** — subject e.g. `Reset your PYCDC password`; paste the contents of `reset-password.html`.
+3. Keep `{{ .Token }}` in both templates. The app asks for that numeric code — do not replace it with `{{ .ConfirmationURL }}`.
+4. Optional: set the email OTP expiry to 3600 seconds so codes last 1 hour, matching the template copy.
+5. Check the Supabase **OTP Length** setting (6–10 digits). The app accepts any length in that range, so an 8-digit OTP works without changing the app.
 
-> While sign-ups are enabled, anyone who can reach `/login` can create an admin account. After creating your team's accounts, turn sign-ups off (or remove the **Create account** tab).
+> Keep **Allow new users to sign up** enabled so invited staff can create their auth user from `/register`. The public **Create account** UI is hidden, and `supabase/schema.sql` blocks profile creation unless the sign-up carries a valid admin-issued invite token — so an account created directly through the Supabase API still cannot sign in without an invite. If **Confirm email** is off, registration completes immediately without a code.
 
-**Option B — from the Supabase dashboard**
+### 6. Create your first admin account
 
-1. Go to **Authentication → Users → Add user**.
+Registration inside the app is hidden and invite-only, so **at least one admin must already exist in Supabase before anyone can sign in**.
+
+**Option A — recommended (dashboard user + SQL link)**
+
+1. In the Supabase dashboard, go to **Authentication → Users → Add user**.
 2. Enter an email and password, and enable **Auto Confirm User**.
-3. Sign in at `/login` with the **Admin** toggle. The app creates the matching `staff_profiles` row on the first sign-in.
-
-**Option C — link an existing auth user manually**
-
-Run this in the SQL Editor (replace the email):
+3. Run this in the SQL Editor (replace the email and name):
 
 ```sql
-insert into public.staff_profiles (id, full_name, role)
-select id, 'PYCDC Admin', 'admin'
+insert into public.staff_profiles (id, full_name, email, role, is_active)
+select id, 'PYCDC Admin', email, 'admin', true
 from auth.users
 where email = 'you@example.org'
 on conflict (id) do update
-  set role = 'admin', is_active = true;
+  set full_name = excluded.full_name,
+      email = excluded.email,
+      role = 'admin',
+      is_active = true;
 ```
 
-> The role toggle on `/login` is enforced: an admin account must choose **Admin**, and a staff account must choose **Staff**.
+**Option B — link an existing auth user**
 
-### 6. Run the app
+Run the same SQL snippet above for an existing user in **Authentication → Users**.
+
+> `/login` has no role toggle and no self-registration: the account's role always comes from its `staff_profiles` row. After the first admin exists, sign in and use **Staff access** in the sidebar to generate expirable registration links for staff.
+
+How the invite flow works:
+
+1. An admin opens **Staff access** and creates a one-time link (valid for 1 hour – 7 days) for **Staff** or **Admin**.
+2. Send the link to the staff member (`/register?token=…`).
+3. They enter their name, email, and password, then confirm the verification code sent to their email.
+4. `complete_registration()` creates their `staff_profiles` row using the role and expiry stored on the invite, and marks the link used. They can now sign in.
+5. Admins can revoke unused links at any time; expired, revoked, and already-used links are rejected.
+
+### 7. Run the app
 
 ```bash
 npm run dev
@@ -591,12 +760,13 @@ Open <http://localhost:3000>. You should be redirected to `/login`.
 
 On your first visit:
 
-1. Sign in as **Admin**.
+1. Sign in with the first admin account created in step 6.
 2. Open **Program tracks** in the sidebar and add at least one active track (use the names PYCDC actually uses). Onboarding stays paused until a track exists.
 3. Open **Children → Onboard a child** and create the first profile.
-4. The children list stays empty until you add someone.
+4. To add team members, open **Staff access** and send them an expiring registration link.
+5. The children list stays empty until you add someone.
 
-### 7. Production build (optional)
+### 8. Production build (optional)
 
 ```bash
 npm run build
@@ -610,16 +780,20 @@ This serves the app as it would run in production. Because `NEXT_PUBLIC_*` value
 | Problem | Fix |
 |---|---|
 | “Supabase is not configured” | `.env.local` is missing or has a typo. Restart `npm run dev` (or rebuild for production). |
-| Table or column not found | `supabase/schema.sql` has not been run on this project. Run it again. |
-| `new row violates row-level security policy` | The signed-in user has no active row in `staff_profiles`. Use Option B or C above, or check with the query below. |
-| “New sign-ups are disabled” on Create account | Enable sign-ups in Supabase, or create the user from the dashboard (Option B). |
-| Signup succeeds but sign-in fails | Email confirmation is on. Confirm the email, or disable **Confirm email** under **Authentication → Sign In / Providers → Email** for local development. |
+| Table or column not found / `complete_registration` missing | `supabase/schema.sql` has not been run on this project. Run it again (it adds `registration_invites`, the RPCs, and removes the old self-service profile policy). |
+| `new row violates row-level security policy` | The signed-in user has no active row in `staff_profiles`. Create/link the first admin using step 6, or check with the query below. |
+| “Signups not allowed” when registering from an invite link | Enable **Allow new users to sign up** under **Authentication → Sign In / Providers → Email**. |
+| Registration link says expired / used / revoked / invalid | Ask an admin to create a new link under **Staff access**. Each link is one-time and expires automatically. |
+| No confirmation or reset code email arrives | Check the templates in step 5 are saved, **Confirm email** is on, and look in spam. Supabase also rate-limits repeated emails. |
+| “That code is incorrect or expired” | Use the latest email and request a new code; codes expire (1 hour by default). Make sure the template uses `{{ .Token }}`, not `{{ .ConfirmationURL }}`, and the code has 6–10 digits. |
+| Password reset email contains a link instead of a code | Paste `supabase/email-templates/reset-password.html` into the Supabase **Reset password** template. |
+| Sign-in says the account isn't linked to a staff profile | The account has no active `staff_profiles` row. Use a valid registration link, or link the admin from Supabase as in step 6. |
 | Program tracks list is empty | Sign in as Admin and add a track under **Program tracks**. |
 
 Check which auth users are linked to a staff profile:
 
 ```sql
-select u.email, p.full_name, p.role, p.is_active
+select u.email, p.full_name, p.email as profile_email, p.role, p.is_active
 from auth.users u
 left join public.staff_profiles p on p.id = u.id
 order by u.created_at desc;
@@ -633,6 +807,7 @@ order by u.created_at desc;
 | Create/edit children and record families | ✅ | ✅ |
 | Add health records during onboarding | ✅ | ✅ |
 | Manage program tracks | ✅ | ❌ |
+| Manage staff access & create/revoke registration links | ✅ | ❌ |
 | Edit/delete health records | ✅ | ❌ |
 | Delete children, families, photos | ✅ | ❌ |
 | View the calendar and activities | ✅ | ✅ |
@@ -640,7 +815,7 @@ order by u.created_at desc;
 | Record activity attendance | ✅ | ✅ |
 | Delete activities, attendance, and categories | ✅ | ❌ |
 
-Role checks are enforced by Supabase RLS, not just the UI. If the calendar page says a table is missing, re-run [`supabase/schema.sql`](supabase/schema.sql) — it is safe to run again and drops the old event tables.
+Role checks are enforced by Supabase RLS, not just the UI. If the calendar page or Staff access page says a table is missing, re-run [`supabase/schema.sql`](supabase/schema.sql) — it is safe to run again and drops the old event tables and self-service registration policy.
 
 ## Scripts
 

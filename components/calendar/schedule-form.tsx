@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState } from "react";
+import { startTransition, useActionState, useState } from "react";
 import { Loader2 } from "lucide-react";
 
 import {
@@ -12,6 +12,8 @@ import type { ActivityCategory, Weekday } from "@/lib/types";
 import { WEEKDAYS } from "@/lib/types";
 
 const initialState: CalendarActionState = {};
+
+const DEFAULT_WEEKDAYS: Weekday[] = ["mon", "tue", "wed", "thu", "fri"];
 
 export function ScheduleForm({
   categories,
@@ -36,11 +38,37 @@ export function ScheduleForm({
   embedded?: boolean;
 }) {
   const action = defaults?.id ? updateScheduleAction : createScheduleAction;
-  const [state, formAction, pending] = useActionState(action, initialState);
-  const selected = new Set(defaults?.weekdays ?? []);
+  const [state, dispatch, pending] = useActionState(action, initialState);
+  const [title, setTitle] = useState(defaults?.title ?? "");
+  const [categoryId, setCategoryId] = useState(defaults?.categoryId ?? "");
+  const [description, setDescription] = useState(defaults?.description ?? "");
+  const [venue, setVenue] = useState(defaults?.venue ?? "");
+  const [startTime, setStartTime] = useState(defaults?.startTime ?? "10:00");
+  const [endTime, setEndTime] = useState(defaults?.endTime ?? "11:00");
+  const [weekdays, setWeekdays] = useState<Weekday[]>(() =>
+    defaults?.weekdays?.length ? defaults.weekdays : DEFAULT_WEEKDAYS,
+  );
+  const [startsOn, setStartsOn] = useState(defaults?.startsOn ?? "");
+  const [endsOn, setEndsOn] = useState(defaults?.endsOn ?? "");
+
+  function toggleWeekday(day: Weekday, checked: boolean) {
+    setWeekdays((previous) =>
+      checked
+        ? previous.includes(day)
+          ? previous
+          : [...previous, day]
+        : previous.filter((value) => value !== day),
+    );
+  }
 
   return (
-    <form action={formAction} className={embedded ? undefined : "card p-5"}>
+    <form
+      className={embedded ? undefined : "card p-5"}
+      onSubmit={(event) => {
+        event.preventDefault();
+        startTransition(() => dispatch(new FormData(event.currentTarget)));
+      }}
+    >
       {defaults?.id && <input type="hidden" name="id" value={defaults.id} />}
       {!embedded && (
         <>
@@ -70,9 +98,10 @@ export function ScheduleForm({
               required
               minLength={2}
               maxLength={80}
-              defaultValue={defaults?.title}
               className="input"
               placeholder="Feeding program"
+              value={title}
+              onChange={(event) => setTitle(event.target.value)}
             />
           </div>
           <div>
@@ -83,8 +112,9 @@ export function ScheduleForm({
               id="activity-category"
               name="category_id"
               required
-              defaultValue={defaults?.categoryId ?? ""}
               className="input"
+              value={categoryId}
+              onChange={(event) => setCategoryId(event.target.value)}
             >
               <option value="" disabled>
                 Choose a category
@@ -105,9 +135,10 @@ export function ScheduleForm({
               id="activity-venue"
               name="venue"
               maxLength={120}
-              defaultValue={defaults?.venue ?? ""}
               className="input"
               placeholder="PYCDC center"
+              value={venue}
+              onChange={(event) => setVenue(event.target.value)}
             />
           </div>
           <div className="sm:col-span-2">
@@ -119,8 +150,9 @@ export function ScheduleForm({
               name="description"
               rows={2}
               maxLength={500}
-              defaultValue={defaults?.description ?? ""}
               className="input"
+              value={description}
+              onChange={(event) => setDescription(event.target.value)}
             />
           </div>
           <div>
@@ -132,8 +164,9 @@ export function ScheduleForm({
               name="start_time"
               type="time"
               required
-              defaultValue={defaults?.startTime ?? "10:00"}
               className="input"
+              value={startTime}
+              onChange={(event) => setStartTime(event.target.value)}
             />
           </div>
           <div>
@@ -145,8 +178,9 @@ export function ScheduleForm({
               name="end_time"
               type="time"
               required
-              defaultValue={defaults?.endTime ?? "11:00"}
               className="input"
+              value={endTime}
+              onChange={(event) => setEndTime(event.target.value)}
             />
           </div>
           <fieldset className="sm:col-span-2">
@@ -161,10 +195,9 @@ export function ScheduleForm({
                     type="checkbox"
                     name="weekdays"
                     value={day.value}
-                    defaultChecked={
-                      selected.size > 0
-                        ? selected.has(day.value)
-                        : day.value !== "sat" && day.value !== "sun"
+                    checked={weekdays.includes(day.value)}
+                    onChange={(event) =>
+                      toggleWeekday(day.value, event.target.checked)
                     }
                     className="accent-brand-600"
                   />
@@ -182,8 +215,9 @@ export function ScheduleForm({
               name="starts_on"
               type="date"
               required
-              defaultValue={defaults?.startsOn}
               className="input"
+              value={startsOn}
+              onChange={(event) => setStartsOn(event.target.value)}
             />
           </div>
           <div>
@@ -194,8 +228,9 @@ export function ScheduleForm({
               id="activity-ends"
               name="ends_on"
               type="date"
-              defaultValue={defaults?.endsOn ?? ""}
               className="input"
+              value={endsOn}
+              onChange={(event) => setEndsOn(event.target.value)}
             />
             <p className="hint">Leave blank to keep the schedule open-ended.</p>
           </div>

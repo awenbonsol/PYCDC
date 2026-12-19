@@ -10,10 +10,18 @@ create extension if not exists "pgcrypto";
 create table if not exists public.staff_profiles (
   id uuid primary key references auth.users (id) on delete cascade,
   full_name text not null,
+  email text,
   role text not null default 'staff' check (role in ('admin', 'staff')),
   is_active boolean not null default true,
   created_at timestamptz not null default now()
 );
+
+-- Older installs predate the email column; add it and backfill from auth.users.
+alter table public.staff_profiles add column if not exists email text;
+update public.staff_profiles p
+set email = u.email
+from auth.users u
+where u.id = p.id and p.email is null;
 
 create table if not exists public.program_tracks (
   code text primary key,
@@ -155,14 +163,11 @@ create policy "Admins manage staff profiles"
   using (public.is_admin())
   with check (public.is_admin());
 
--- Self-service accounts from /login. A signed-in user may create their own
--- profile row exactly once. The row's role is chosen in the login form, so
--- this policy lets that user become an admin. Keep Supabase sign-ups disabled
--- (or remove the "Create account" tab) if you don't want that.
+-- Registration is invite-only. Staff profiles are created by the
+-- complete_registration() RPC below after a valid admin-issued invite is
+-- confirmed, or directly by an admin. Remove the old self-service policy so
+-- signed-in users can no longer create their own profile (or choose a role).
 drop policy if exists "Users can create their own staff profile" on public.staff_profiles;
-create policy "Users can create their own staff profile"
-  on public.staff_profiles for insert to authenticated
-  with check (id = auth.uid());
 
 drop policy if exists "Staff can read program tracks" on public.program_tracks;
 create policy "Staff can read program tracks"
@@ -467,6 +472,150 @@ drop policy if exists "Admins can delete activity attendance" on public.activity
 create policy "Admins can delete activity attendance"
   on public.activity_attendance for delete to authenticated
   using (public.is_admin());
+
+-- ---------------------------------------------------------------------------
+-- Feature 3: invite-only staff registration
+-- ---------------------------------------------------------------------------
+
+create table if not exists public.registration_invites (
+  id uuid primary key default gen_random_uuid(),
+  token text not null unique default encode(gen_random_bytes(24), 'hex'),
+  role text not null default 'staff' check (role in ('admin', 'staff')),
+  note text,
+  created_by uuid references public.staff_profiles (id) on delete set null,
+  expires_at timestamptz not null,
+  used_at timestamptz,
+  used_by uuid references auth.users (id) on delete set null,
+  revoked_at timestamptz,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists registration_invites_expires_at_idx
+  on public.registration_invites (expires_at);
+create index if not exists registration_invites_created_at_idx
+  on public.registration_invites (created_at desc);
+
+alter table public.registration_invites enable row level security;
+
+drop policy if exists "Admins manage registration invites" on public.registration_invites;
+create policy "Admins manage registration invites"
+  on public.registration_invites for all to authenticated
+  using (public.is_admin())
+  with check (public.is_admin());
+
+-- Public, token-scoped status check used by /register before showing the form.
+-- It only reveals whether a single token is valid, never other invites.
+create or replace function public.registration_invite_status(p_token text)
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = public
+as $$
+declare
+  v_invite public.registration_invites%rowtype;
+  v_reason text;
+begin
+  if p_token is null or btrim(p_token) = '' then
+    return jsonb_build_object('valid', false, 'reason', 'not_found');
+  end if;
+
+  select * into v_invite
+  from public.registration_invites
+  where token = p_token;
+
+  if not found then
+    return jsonb_build_object('valid', false, 'reason', 'not_found');
+  end if;
+
+  if v_invite.revoked_at is not null then
+    v_reason := 'revoked';
+  elsif v_invite.used_at is not null then
+    v_reason := 'used';
+  elsif v_invite.expires_at <= now() then
+    v_reason := 'expired';
+  else
+    v_reason := null;
+  end if;
+
+  return jsonb_build_object(
+    'valid', v_reason is null,
+    'reason', v_reason,
+    'role', v_invite.role,
+    'expires_at', v_invite.expires_at
+  );
+end;
+$$;
+
+revoke all on function public.registration_invite_status(text) from public;
+grant execute on function public.registration_invite_status(text) to anon, authenticated;
+
+-- Called after the invited staff member confirms their email OTP. The role and
+-- expiry come from the invite row, never from client-supplied metadata. Locks
+-- the invite row so two concurrent sign-ups cannot redeem the same link.
+create or replace function public.complete_registration(
+  p_token text,
+  p_full_name text
+)
+returns text
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_invite public.registration_invites%rowtype;
+  v_uid uuid := auth.uid();
+  v_email text;
+  v_name text := btrim(regexp_replace(coalesce(p_full_name, ''), '\s+', ' ', 'g'));
+begin
+  if v_uid is null then
+    raise exception 'Confirm your email address before completing registration.';
+  end if;
+
+  if char_length(v_name) < 2 then
+    raise exception 'Enter your full name.';
+  end if;
+
+  select * into v_invite
+  from public.registration_invites
+  where token = p_token
+  for update;
+
+  if not found then
+    raise exception 'This registration link is invalid.';
+  end if;
+
+  if v_invite.revoked_at is not null then
+    raise exception 'This registration link has been revoked.';
+  end if;
+
+  if v_invite.used_at is not null then
+    raise exception 'This registration link has already been used.';
+  end if;
+
+  if v_invite.expires_at <= now() then
+    raise exception 'This registration link has expired. Ask an admin for a new one.';
+  end if;
+
+  if exists (select 1 from public.staff_profiles where id = v_uid) then
+    raise exception 'This account already has a staff profile.';
+  end if;
+
+  select email into v_email from auth.users where id = v_uid;
+
+  insert into public.staff_profiles (id, full_name, email, role, is_active)
+  values (v_uid, v_name, v_email, v_invite.role, true);
+
+  update public.registration_invites
+  set used_at = now(), used_by = v_uid
+  where id = v_invite.id;
+
+  return v_invite.role;
+end;
+$$;
+
+revoke all on function public.complete_registration(text, text) from public, anon;
+grant execute on function public.complete_registration(text, text) to authenticated;
 
 -- New tables are created after the earlier grant, so grant again.
 grant select, insert, update, delete on all tables in schema public to authenticated;

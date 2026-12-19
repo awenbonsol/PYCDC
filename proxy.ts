@@ -35,15 +35,19 @@ export async function proxy(request: NextRequest) {
 
   const { pathname } = request.nextUrl;
   const isLogin = pathname === "/login";
+  const isRegister =
+    pathname === "/register" || pathname.startsWith("/register/");
+  const isForgotPassword = pathname === "/forgot-password";
+  const isAuthRoute = isLogin || isRegister || isForgotPassword;
 
-  if (!user && !isLogin) {
+  if (!user && !isAuthRoute) {
     const url = request.nextUrl.clone();
     url.pathname = "/login";
     url.search = "";
     return NextResponse.redirect(url);
   }
 
-  if (user && isLogin) {
+  if (user && isAuthRoute) {
     const url = request.nextUrl.clone();
     url.pathname = "/children";
     url.search = "";

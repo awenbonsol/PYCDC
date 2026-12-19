@@ -111,7 +111,7 @@ export default async function DashboardPage() {
           icon={Layers3}
           label="Program tracks"
           value={String(data.activeTrackCount)}
-          sub={`${data.totalTrackCount} configured tracks`}
+          sub={`${data.totalTrackCount} configured ${data.totalTrackCount === 1 ? "track" : "tracks"}`}
           href="/programs"
         />
         <KpiCard
@@ -360,10 +360,19 @@ export default async function DashboardPage() {
                 Admin · Portal Staff & Administrators
               </h2>
             </div>
-            <span className="text-[11px] text-slate-400">
-              {data.staffMembers.length} registered{" "}
-              {data.staffMembers.length === 1 ? "account" : "accounts"}
-            </span>
+            <div className="flex items-center gap-3">
+              <span className="text-[11px] text-slate-400">
+                {data.staffMembers.length} registered{" "}
+                {data.staffMembers.length === 1 ? "account" : "accounts"}
+              </span>
+              <Link
+                href="/staff"
+                className="inline-flex items-center gap-1 text-xs font-semibold text-brand-600 hover:text-brand-700"
+              >
+                Manage access
+                <ArrowRight className="size-3.5" />
+              </Link>
+            </div>
           </div>
 
           <ul className="divide-y divide-slate-100">

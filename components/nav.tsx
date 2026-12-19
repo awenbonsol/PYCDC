@@ -6,6 +6,7 @@ import {
   CalendarDays,
   Layers3,
   LayoutDashboard,
+  UserCog,
   Users,
   type LucideIcon,
 } from "lucide-react";
@@ -17,6 +18,7 @@ type NavItem = {
   label: string;
   icon: LucideIcon;
   available: boolean;
+  adminOnly?: boolean;
   hint?: string;
 };
 
@@ -49,14 +51,26 @@ const ITEMS: NavItem[] = [
     available: true,
     hint: "Admin & program overview",
   },
+  {
+    href: "/staff",
+    label: "Staff access",
+    icon: UserCog,
+    available: true,
+    adminOnly: true,
+    hint: "Registration links",
+  },
 ];
 
-export function SidebarNav() {
+function visibleItems(isAdmin: boolean) {
+  return ITEMS.filter((item) => !item.adminOnly || isAdmin);
+}
+
+export function SidebarNav({ isAdmin = false }: { isAdmin?: boolean }) {
   const pathname = usePathname();
 
   return (
     <nav aria-label="Main" className="space-y-1">
-      {ITEMS.map((item) => (
+      {visibleItems(isAdmin).map((item) => (
         <NavLink
           key={item.href}
           item={item}
@@ -106,14 +120,14 @@ function NavLink({ item, active }: { item: NavItem; active: boolean }) {
   );
 }
 
-export function MobileNav() {
+export function MobileNav({ isAdmin = false }: { isAdmin?: boolean }) {
   const pathname = usePathname();
   return (
     <nav
       aria-label="Main"
       className="flex items-center gap-1 overflow-x-auto px-2 py-2 lg:hidden"
     >
-      {ITEMS.map((item) => {
+      {visibleItems(isAdmin).map((item) => {
         const Icon = item.icon;
         const active =
           item.available &&
