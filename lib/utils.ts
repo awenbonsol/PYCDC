@@ -42,6 +42,20 @@ export function formatDateTime(value: string | null | undefined) {
   });
 }
 
+export function formatDateTimeLong(value: string | null | undefined) {
+  if (!value) return "—";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "—";
+  return date.toLocaleString("en-PH", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+    timeZone: "Asia/Manila",
+  });
+}
+
 export function getAge(birthdate: string) {
   const birth = new Date(`${birthdate}T00:00:00`);
   if (Number.isNaN(birth.getTime())) return null;

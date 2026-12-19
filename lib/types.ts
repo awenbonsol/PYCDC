@@ -64,6 +64,33 @@ export type StaffUser = {
   hasStaffProfile: boolean;
 };
 
+export type StaffMember = {
+  id: string;
+  fullName: string;
+  email: string | null;
+  role: Role;
+  isActive: boolean;
+  createdAt: string;
+};
+
+export type RegistrationInviteStatus =
+  | "active"
+  | "expired"
+  | "used"
+  | "revoked";
+
+export type RegistrationInvite = {
+  id: string;
+  token: string;
+  role: Role;
+  note: string | null;
+  status: RegistrationInviteStatus;
+  expiresAt: string;
+  usedAt: string | null;
+  revokedAt: string | null;
+  createdAt: string;
+};
+
 export type ChildListItem = {
   id: string;
   code: string;

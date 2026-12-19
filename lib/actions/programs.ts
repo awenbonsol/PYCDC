@@ -10,7 +10,11 @@ import {
 } from "@/lib/data/programs";
 import { programTrackSchema } from "@/lib/validation/program";
 
-export type ProgramActionState = { error?: string; ok?: boolean };
+export type ProgramActionState = {
+  error?: string;
+  ok?: boolean;
+  createdCode?: string;
+};
 
 async function requireAdmin(): Promise<string | null> {
   const user = await getStaffUser();
@@ -19,7 +23,7 @@ async function requireAdmin(): Promise<string | null> {
     return "Your account isn’t linked to a staff profile yet.";
   }
   if (user.role !== "admin") {
-    return "Only admins can manage program tracks. Sign in with the Admin toggle.";
+    return "Only admins can manage program tracks.";
   }
   return null;
 }
@@ -46,8 +50,10 @@ export async function createProgramTrackAction(
     return { error: parsed.error.issues[0]?.message ?? "Check the fields." };
   }
 
+  let createdCode = "";
   try {
-    await createProgramTrack(parsed.data);
+    const track = await createProgramTrack(parsed.data);
+    createdCode = track.code;
   } catch (error) {
     return {
       error:
@@ -58,7 +64,7 @@ export async function createProgramTrackAction(
   }
 
   revalidatePrograms();
-  return { ok: true };
+  return { ok: true, createdCode };
 }
 
 export async function updateProgramTrackAction(

@@ -40,15 +40,14 @@ export default async function ProgramsPage() {
       </div>
 
       {canManage ? (
-        <ProgramCreateForm />
+        <ProgramCreateForm tracks={tracks} />
       ) : (
         <div className="mt-5 flex items-start gap-2.5 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs leading-relaxed text-amber-800">
           <ShieldCheck className="mt-0.5 size-4 shrink-0" />
           <p>
             You&apos;re signed in as <strong>Staff</strong>. You can view the
             tracks, but only an admin can add, rename, deactivate, or delete
-            them. Sign out and use the <strong>Admin</strong> toggle to make
-            changes.
+            them. Ask an admin if a track needs to be changed.
           </p>
         </div>
       )}

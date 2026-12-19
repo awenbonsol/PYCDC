@@ -9,6 +9,7 @@ import {
   HeartPulse,
   Home,
   MapPin,
+  Pencil,
   Phone,
   ShieldCheck,
   Sparkles,
@@ -17,6 +18,8 @@ import {
 } from "lucide-react";
 
 import { ChildAvatar } from "@/components/children/child-avatar";
+import { DeleteChildButton } from "@/components/children/delete-child-button";
+import { getStaffUser } from "@/lib/auth";
 import { listChildCalendarHistory } from "@/lib/data/calendar";
 import { getChild } from "@/lib/data/children";
 import { getProgramTrack } from "@/lib/data/programs";
@@ -45,24 +48,44 @@ export default async function ChildProfilePage({
 
   if (!child) notFound();
 
-  const [programTrack, history] = await Promise.all([
+  const [programTrack, history, user] = await Promise.all([
     getProgramTrack(child.program),
     listChildCalendarHistory(child.id),
+    getStaffUser(),
   ]);
   const programTitle = programTrack?.name ?? child.program;
 
   const age = getAge(child.birthdate);
   const created = query.created === "1";
+  const updated = query.updated === "1";
+  const canDelete = Boolean(user?.hasStaffProfile) && user?.role === "admin";
 
   return (
     <div className="mx-auto max-w-5xl">
-      <Link
-        href="/children"
-        className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-500 transition hover:text-brand-700"
-      >
-        <ArrowLeft className="size-3.5" />
-        Back to children
-      </Link>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <Link
+          href="/children"
+          className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-500 transition hover:text-brand-700"
+        >
+          <ArrowLeft className="size-3.5" />
+          Back to children
+        </Link>
+        <div className="flex flex-wrap items-start gap-2">
+          <Link
+            href={`/children/${child.id}/edit`}
+            className="btn-secondary px-3 py-2 text-xs"
+          >
+            <Pencil className="size-3.5" />
+            Edit profile
+          </Link>
+          {canDelete && (
+            <DeleteChildButton
+              childId={child.id}
+              childName={`${child.firstName} ${child.lastName}`}
+            />
+          )}
+        </div>
+      </div>
 
       {created && (
         <div className="mt-4 flex items-start gap-2.5 rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
@@ -71,6 +94,16 @@ export default async function ChildProfilePage({
             <span className="font-semibold">Profile created.</span>{" "}
             {child.firstName} is now on the PYCDC roster with code{" "}
             <span className="font-semibold">{child.code}</span>.
+          </p>
+        </div>
+      )}
+
+      {updated && (
+        <div className="mt-4 flex items-start gap-2.5 rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
+          <CheckCircle2 className="mt-0.5 size-4 shrink-0" />
+          <p>
+            <span className="font-semibold">Profile updated.</span> The
+            changes are saved.
           </p>
         </div>
       )}

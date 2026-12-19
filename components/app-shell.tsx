@@ -14,6 +14,7 @@ export function AppShell({
   children: React.ReactNode;
 }) {
   const roleLabel = user.role === "admin" ? "Administrator" : "Staff";
+  const isAdmin = user.role === "admin";
 
   return (
     <div className="min-h-dvh lg:grid lg:grid-cols-[272px_1fr]">
@@ -26,7 +27,7 @@ export function AppShell({
           <p className="px-3 pb-2 text-[10px] font-bold uppercase tracking-[0.16em] text-slate-400">
             Workspace
           </p>
-          <SidebarNav />
+          <SidebarNav isAdmin={isAdmin} />
         </div>
 
         <div className="space-y-3 p-4">
@@ -89,7 +90,7 @@ export function AppShell({
         </header>
 
         <div className="border-b border-slate-200 bg-white lg:hidden">
-          <MobileNav />
+          <MobileNav isAdmin={isAdmin} />
         </div>
 
         <main className="flex-1 px-4 py-6 pb-16 sm:px-6 lg:px-8 lg:py-9">

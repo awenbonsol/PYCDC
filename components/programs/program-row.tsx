@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState, useEffect, useState } from "react";
+import { startTransition, useActionState, useEffect, useState } from "react";
 import { Check, Loader2, Pencil, Trash2, X } from "lucide-react";
 
 import {
@@ -21,7 +21,10 @@ export function ProgramRow({
   canManage: boolean;
 }) {
   const [editing, setEditing] = useState(false);
-  const [updateState, updateAction, updating] = useActionState(
+  const [name, setName] = useState(track.name);
+  const [description, setDescription] = useState(track.description ?? "");
+  const [isActive, setIsActive] = useState(track.isActive);
+  const [updateState, updateDispatch, updating] = useActionState(
     updateProgramTrackAction,
     initialState,
   );
@@ -33,6 +36,13 @@ export function ProgramRow({
   useEffect(() => {
     if (updateState.ok) setEditing(false);
   }, [updateState]);
+
+  function startEditing() {
+    setName(track.name);
+    setDescription(track.description ?? "");
+    setIsActive(track.isActive);
+    setEditing(true);
+  }
 
   const used = track.childCount ?? 0;
   const error = updateState.error ?? deleteState.error;
@@ -71,7 +81,7 @@ export function ProgramRow({
             <>
               <button
                 type="button"
-                onClick={() => setEditing(true)}
+                onClick={startEditing}
                 className="btn-ghost px-2 py-1.5 text-xs"
               >
                 <Pencil className="size-3.5" />
@@ -124,8 +134,13 @@ export function ProgramRow({
 
       {editing && (
         <form
-          action={updateAction}
           className="mt-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3"
+          onSubmit={(event) => {
+            event.preventDefault();
+            startTransition(() =>
+              updateDispatch(new FormData(event.currentTarget)),
+            );
+          }}
         >
           <input type="hidden" name="code" value={track.code} />
           <div className="grid gap-3 sm:grid-cols-2">
@@ -136,7 +151,8 @@ export function ProgramRow({
               <input
                 id={`name-${track.code}`}
                 name="name"
-                defaultValue={track.name}
+                value={name}
+                onChange={(event) => setName(event.target.value)}
                 required
                 minLength={2}
                 maxLength={60}
@@ -150,7 +166,8 @@ export function ProgramRow({
               <input
                 id={`description-${track.code}`}
                 name="description"
-                defaultValue={track.description ?? ""}
+                value={description}
+                onChange={(event) => setDescription(event.target.value)}
                 maxLength={280}
                 className="input"
               />
@@ -161,7 +178,8 @@ export function ProgramRow({
             <input
               type="checkbox"
               name="is_active"
-              defaultChecked={track.isActive}
+              checked={isActive}
+              onChange={(event) => setIsActive(event.target.checked)}
               className="size-4 rounded border-slate-300 accent-brand-600"
             />
             Active — show this track in the onboarding form
