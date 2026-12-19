@@ -8,8 +8,20 @@ import type { Role } from "@/lib/types";
 
 export type LoginState = { error?: string; notice?: string };
 
+type AuthMode = "signin" | "signup";
+
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+function modeFrom(formData: FormData): AuthMode {
+  return String(formData.get("mode") ?? "signin").trim() === "signup"
+    ? "signup"
+    : "signin";
+}
+
 function roleFrom(formData: FormData): Role {
-  return String(formData.get("role") ?? "staff") === "admin" ? "admin" : "staff";
+  return String(formData.get("role") ?? "staff").trim() === "admin"
+    ? "admin"
+    : "staff";
 }
 
 function roleLabel(role: Role) {
@@ -43,14 +55,20 @@ export async function authenticate(
     };
   }
 
-  const mode = String(formData.get("mode") ?? "signin");
+  const mode = modeFrom(formData);
   const role = roleFrom(formData);
-  const email = String(formData.get("email") ?? "").trim();
+  const email = String(formData.get("email") ?? "").trim().toLowerCase();
   const password = String(formData.get("password") ?? "");
-  const fullName = String(formData.get("full_name") ?? "").trim();
+  const fullName = String(formData.get("full_name") ?? "")
+    .trim()
+    .replace(/\s+/g, " ");
 
   if (!email || !password) {
     return { error: "Enter your email and password." };
+  }
+
+  if (!EMAIL_PATTERN.test(email) || email.length > 254) {
+    return { error: "Enter a valid email address." };
   }
 
   const supabase = await createClient();

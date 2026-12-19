@@ -46,8 +46,8 @@ const ITEMS: NavItem[] = [
     href: "/dashboard",
     label: "Dashboard",
     icon: LayoutDashboard,
-    available: false,
-    hint: "Feature 3",
+    available: true,
+    hint: "Admin & program overview",
   },
 ];
 
